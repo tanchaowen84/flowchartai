@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { websiteConfig } from '@/config/website';
 import { useCurrentUser } from '@/hooks/use-current-user';
 import { useFlowchart } from '@/hooks/use-flowchart';
+import { useFlowchartSave } from '@/hooks/use-flowchart-save';
 import { useLocalePathname } from '@/i18n/navigation';
 import {
   type AiAssistantMode,
@@ -40,8 +41,12 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import AiChatSidebar from './ai-chat-sidebar';
+import {
+  getExcalidrawSceneKey,
+  shouldBlockForFlowchartLoad,
+} from './excalidraw-wrapper-state';
 import ResizableDivider from './resizable-divider';
 import { SaveButton } from './save-button';
 
@@ -110,6 +115,7 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
     filename?: string;
   } | null>(null);
   const [shouldAutoGenerate, setShouldAutoGenerate] = useState(false);
+  const [hasLocalScene, setHasLocalScene] = useState(false);
   const [initialMode, setInitialMode] = useState<AiAssistantMode>(
     DEFAULT_AI_ASSISTANT_MODE
   );
@@ -118,6 +124,11 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
   const currentUser = useCurrentUser();
   const currentPath = useLocalePathname();
   const { flowchart, loading, error } = useFlowchart(currentFlowchartId);
+  const { saveFlowchart: autoSaveFlowchart } = useFlowchartSave(
+    excalidrawAPI,
+    currentFlowchartId,
+    currentTitle
+  );
 
   // Export modal state
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -182,6 +193,26 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
   const handleFlowchartIdChange = (newId: string) => {
     setCurrentFlowchartId(newId);
   };
+
+  const handleAutoSaveAfterGeneration = useCallback(async () => {
+    if (!currentUser) {
+      return { success: true };
+    }
+
+    const result = await autoSaveFlowchart();
+
+    if (
+      result.success &&
+      result.flowchartId &&
+      result.flowchartId !== currentFlowchartId
+    ) {
+      window.history.replaceState(null, '', `/canvas/${result.flowchartId}`);
+      setHasLocalScene(true);
+      handleFlowchartIdChange(result.flowchartId);
+    }
+
+    return result;
+  }, [autoSaveFlowchart, currentFlowchartId, currentUser]);
 
   const handleTitleChange = async (newTitle: string) => {
     setCurrentTitle(newTitle);
@@ -553,7 +584,14 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
   }, [flowchart]);
 
   // Show loading state when fetching flowchart data or when data is not ready
-  if (currentFlowchartId && (loading || !flowchart)) {
+  if (
+    shouldBlockForFlowchartLoad({
+      requestedFlowchartId: flowchartId,
+      currentFlowchartId,
+      hasLocalScene,
+    }) &&
+    (loading || !flowchart)
+  ) {
     return (
       <div className="h-screen w-screen flex items-center justify-center">
         <div className="flex flex-col items-center gap-4">
@@ -683,7 +721,12 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
         </div>
 
         <Excalidraw
-          key={flowchart ? flowchart.id : 'new'}
+          key={getExcalidrawSceneKey({
+            requestedFlowchartId: flowchartId,
+            currentFlowchartId,
+            hasLocalScene,
+            loadedFlowchartId: flowchart?.id,
+          })}
           excalidrawAPI={(api) => {
             setExcalidrawAPI(api);
             setIsAPIReady(true);
@@ -910,6 +953,7 @@ const ExcalidrawWrapper: React.FC<ExcalidrawWrapperProps> = ({
         shouldAutoGenerate={shouldAutoGenerate}
         initialMode={initialMode}
         initialImage={autoImagePayload}
+        onFlowchartRendered={handleAutoSaveAfterGeneration}
         onAutoGenerateComplete={() => {
           setAutoInput('');
           setAutoImagePayload(null);

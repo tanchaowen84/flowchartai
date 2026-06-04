@@ -6,6 +6,7 @@
     "dev": "concurrently \"content-collections watch\" \"next dev\"",
     "build": "content-collections build && next build",
     "start": "next start",
+    "test": "node --import tsx --test \"src/**/*.test.ts\" \"src/**/*.test.tsx\"",
     "lint": "biome check --write .",
     "lint:fix": "biome check --fix --unsafe .",
     "format": "biome format --write .",

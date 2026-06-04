@@ -49,6 +49,7 @@ import {
   AlertCircle,
   ArrowUp,
   Camera,
+  Check,
   Edit,
   Loader2,
   MessageCircle,
@@ -59,6 +60,13 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  type AgentResponsePhase,
+  getAgentPhaseLabel,
+  getComposerAvailability,
+  normalizeFlowchartSaveResult,
+  selectSingleImage,
+} from './ai-chat-sidebar-state';
 
 interface MessageContent {
   type: 'text' | 'image_url';
@@ -99,6 +107,14 @@ interface AiChatSidebarProps {
     thumbnail?: string;
     filename?: string;
   } | null;
+  onFlowchartRendered?: () => Promise<
+    | {
+        success: boolean;
+        error?: string;
+        flowchartId?: string;
+      }
+    | undefined
+  >;
 }
 
 function getUserFacingErrorMessage(
@@ -116,11 +132,6 @@ function getUserFacingErrorMessage(
 
   return fallbackMessage;
 }
-
-const ASSISTANT_THINKING_STATUS = 'Thinking...';
-const FLOWCHART_GENERATION_STATUS = 'Generating flowchart...';
-
-type AssistantResponsePhase = 'idle' | 'thinking' | 'generating_flowchart';
 
 function waitForNextPaint(): Promise<void> {
   if (typeof requestAnimationFrame !== 'function') {
@@ -146,6 +157,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   onAutoGenerateComplete,
   initialMode,
   initialImage,
+  onFlowchartRendered,
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -153,7 +165,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   const [isStreamingResponse, setIsStreamingResponse] = useState(false);
   const [sendStatus, setSendStatus] = useState<string | null>(null);
   const [assistantResponsePhase, setAssistantResponsePhase] =
-    useState<AssistantResponsePhase>('idle');
+    useState<AgentResponsePhase>('idle');
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
   const [showUsageLimitCard, setShowUsageLimitCard] = useState(false);
@@ -182,6 +194,11 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   } = useGuestAIUsage();
 
   const activeSendStatus = sendStatus;
+  const composerAvailability = getComposerAvailability({
+    isAuthenticated: Boolean(currentUser),
+    isLoading,
+  });
+  const activeAgentPhaseLabel = getAgentPhaseLabel(assistantResponsePhase);
 
   const scrollToBottom = () => {
     if (scrollAreaRef.current) {
@@ -524,31 +541,35 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
 
   // Handle image selection
   const handleImageSelect = async (files: FileList | null) => {
-    if (!files) return;
+    const { acceptedImage, ignoredImages } = selectSingleImage(files);
 
-    const validFiles: File[] = [];
-    const previewUrls: string[] = [];
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-
-      if (!isValidImageFile(file)) {
-        toast({
-          title: 'Invalid file',
-          description: `${file.name} is not a valid image file or is too large (max 5MB)`,
-          variant: 'destructive',
-        });
-        continue;
-      }
-
-      validFiles.push(file);
-      previewUrls.push(URL.createObjectURL(file));
+    if (!acceptedImage) {
+      return;
     }
 
-    if (validFiles.length > 0) {
-      setSelectedImages((prev) => [...prev, ...validFiles]);
-      setImagePreviewUrls((prev) => [...prev, ...previewUrls]);
+    if (ignoredImages.length > 0) {
+      toast({
+        title: 'One image only',
+        description: 'Using the first selected image.',
+      });
     }
+
+    if (!isValidImageFile(acceptedImage)) {
+      toast({
+        title: 'Invalid file',
+        description: `${acceptedImage.name} is not a valid image file or is too large (max 5MB)`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(acceptedImage);
+
+    setSelectedImages([acceptedImage]);
+    setImagePreviewUrls((prev) => {
+      prev.forEach((url) => URL.revokeObjectURL(url));
+      return [previewUrl];
+    });
   };
 
   // Remove selected image
@@ -707,6 +728,10 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
     console.log('✅ Adding flowchart to canvas with mode:', mode);
 
     try {
+      setAssistantResponsePhase('rendering');
+      setSendStatus(null);
+      await waitForNextPaint();
+
       // Convert Mermaid to Excalidraw elements
       const result = await convertMermaidToExcalidraw(mermaidCode);
 
@@ -756,7 +781,26 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         generatedAt: Date.now(),
       };
 
-      finishActiveResponse();
+      if (onFlowchartRendered && currentUser) {
+        setAssistantResponsePhase('saving');
+        setSendStatus(null);
+        await waitForNextPaint();
+
+        const saveResult =
+          await normalizeFlowchartSaveResult(onFlowchartRendered);
+
+        if (saveResult && !saveResult.success) {
+          toast({
+            title: 'Flowchart added, save failed',
+            description: saveResult.error || 'Please save manually.',
+            variant: 'destructive',
+          });
+        } else {
+          setAssistantResponsePhase('saved');
+          await waitForNextPaint();
+          await new Promise((resolve) => setTimeout(resolve, 650));
+        }
+      }
 
       // ✅ 只有流程图成功渲染后才计费
       void (async () => {
@@ -796,6 +840,8 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         title: toastTitle,
         description: toastDescription,
       });
+
+      finishActiveResponse();
     } catch (error) {
       console.error('Error adding flowchart to canvas:', error);
       const errorMessage =
@@ -1563,7 +1609,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         </div>
 
         {/* Guest Usage Indicator */}
-        {!currentUser && (
+        {composerAvailability.showLoginPrompt && (
           <div className="px-4 pb-4">
             <GuestUsageIndicator />
           </div>
@@ -1573,7 +1619,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         <div className="flex-1 overflow-hidden relative">
           <ScrollArea ref={scrollAreaRef} className="h-full w-full">
             <div className="space-y-4 px-4 pb-4 min-h-0">
-              {messages.length === 0 && (
+              {messages.length === 0 && composerAvailability.showComposer && (
                 <div className="text-center py-8 text-gray-500">
                   <p className="text-sm">Ask me to create a flowchart!</p>
                   <p className="text-xs mt-1 opacity-75">
@@ -1624,176 +1670,174 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
                 </div>
               ))}
 
-              {isStreamingResponse &&
-                assistantResponsePhase === 'thinking' &&
-                !streamingMessageIdRef.current && (
-                  <div className="max-w-full">
-                    <div
-                      className="inline-flex items-center gap-2 rounded-full bg-gray-50 px-3 py-2 text-sm text-gray-600"
-                      aria-live="polite"
-                    >
+              {isStreamingResponse && activeAgentPhaseLabel && (
+                <div className="max-w-full">
+                  <div
+                    className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm ${
+                      assistantResponsePhase === 'saved'
+                        ? 'bg-green-50 text-green-700'
+                        : assistantResponsePhase === 'generating_flowchart' ||
+                            assistantResponsePhase === 'rendering' ||
+                            assistantResponsePhase === 'saving'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-gray-50 text-gray-600'
+                    }`}
+                    aria-live="polite"
+                  >
+                    {assistantResponsePhase === 'saved' ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{ASSISTANT_THINKING_STATUS}</span>
-                    </div>
+                    )}
+                    <span>{activeAgentPhaseLabel}</span>
                   </div>
-                )}
-
-              {isStreamingResponse &&
-                assistantResponsePhase === 'generating_flowchart' && (
-                  <div className="max-w-full">
-                    <div
-                      className="inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-2 text-sm text-blue-700"
-                      aria-live="polite"
-                    >
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{FLOWCHART_GENERATION_STATUS}</span>
-                    </div>
-                  </div>
-                )}
+                </div>
+              )}
             </div>
           </ScrollArea>
         </div>
 
         {/* Input */}
-        <div className="border-t border-gray-200">
-          {/* Image previews */}
-          {selectedImages.length > 0 && (
-            <div className="mb-3 mx-4 mt-4">
-              <div className="flex flex-wrap gap-2">
-                {selectedImages.map((file, index) => (
-                  <div key={index} className="relative">
-                    <img
-                      src={imagePreviewUrls[index]}
-                      alt={`Preview ${index + 1}`}
-                      className="w-16 h-16 object-cover rounded-lg border border-gray-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeImage(index)}
-                      className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center text-xs hover:bg-red-600 transition-colors"
-                      disabled={isLoading}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                    <div className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-xs px-1 py-0.5 rounded-b-lg truncate">
-                      {file.name}
+        {composerAvailability.showComposer && (
+          <div className="border-t border-gray-200">
+            {/* Image previews */}
+            {selectedImages.length > 0 && (
+              <div className="mb-3 mx-4 mt-4">
+                <div className="flex flex-wrap gap-2">
+                  {selectedImages.map((file, index) => (
+                    <div key={index} className="relative">
+                      <img
+                        src={imagePreviewUrls[index]}
+                        alt={`Preview ${index + 1}`}
+                        className="w-16 h-16 object-cover rounded-lg border border-gray-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeImage(index)}
+                        className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center text-xs hover:bg-red-600 transition-colors"
+                        disabled={isLoading}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                      <div className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-xs px-1 py-0.5 rounded-b-lg truncate">
+                        {file.name}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Hidden file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => handleImageSelect(e.target.files)}
+              className="hidden"
+            />
+
+            {/* Mode Switch */}
+            <div className="px-4 pb-3 pt-4">
+              <div className="flex items-center gap-2 rounded-lg bg-gray-50 p-2 border border-gray-200">
+                <span className="text-xs text-gray-600 mr-2">Mode:</span>
+                {(Object.keys(AI_ASSISTANT_MODES) as AiAssistantMode[]).map(
+                  (mode) => {
+                    const isActive = aiMode === mode;
+                    const { label } = AI_ASSISTANT_MODES[mode];
+                    return (
+                      <Button
+                        key={mode}
+                        type="button"
+                        size="sm"
+                        variant={isActive ? 'default' : 'ghost'}
+                        className={
+                          isActive
+                            ? 'h-8 px-4'
+                            : 'h-8 px-4 text-gray-600 hover:text-gray-900'
+                        }
+                        onClick={() => setAiMode(mode)}
+                      >
+                        <span className="text-xs font-medium">{label}</span>
+                      </Button>
+                    );
+                  }
+                )}
               </div>
             </div>
-          )}
 
-          {/* Hidden file input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={(e) => handleImageSelect(e.target.files)}
-            className="hidden"
-          />
-
-          {/* Mode Switch */}
-          <div className="px-4 pb-3 pt-4">
-            <div className="flex items-center gap-2 rounded-lg bg-gray-50 p-2 border border-gray-200">
-              <span className="text-xs text-gray-600 mr-2">Mode:</span>
-              {(Object.keys(AI_ASSISTANT_MODES) as AiAssistantMode[]).map(
-                (mode) => {
-                  const isActive = aiMode === mode;
-                  const { label } = AI_ASSISTANT_MODES[mode];
-                  return (
-                    <Button
-                      key={mode}
-                      type="button"
-                      size="sm"
-                      variant={isActive ? 'default' : 'ghost'}
-                      className={
-                        isActive
-                          ? 'h-8 px-4'
-                          : 'h-8 px-4 text-gray-600 hover:text-gray-900'
-                      }
-                      onClick={() => setAiMode(mode)}
-                    >
-                      <span className="text-xs font-medium">{label}</span>
-                    </Button>
-                  );
-                }
-              )}
-            </div>
-          </div>
-
-          <div className="px-4 pb-4">
-            <Textarea
-              ref={textareaRef}
-              placeholder="Describe your flowchart..."
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                // Adjust height after state update
-                setTimeout(() => adjustTextareaHeight(), 0);
-              }}
-              onKeyDown={handleKeyPress}
-              disabled={isLoading}
-              className="min-h-[80px] max-h-[200px] resize-none border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-sm bg-white placeholder:text-gray-500 text-gray-900 text-base px-4 py-3 leading-6 overflow-y-auto transition-all duration-200"
-              style={{
-                height: '80px',
-                wordWrap: 'break-word',
-                whiteSpace: 'pre-wrap',
-              }}
-            />
-            <p
-              className="mt-2 ml-1 flex items-center gap-1.5 text-xs text-gray-400"
-              aria-live="polite"
-            >
-              {activeSendStatus && (
-                <Loader2 className="h-3 w-3 animate-spin text-blue-500" />
-              )}
-              <span>{activeSendStatus ?? 'Press Enter to send'}</span>
-            </p>
-          </div>
-
-          <div className="px-4 pb-6">
-            <div className="flex gap-3">
-              <Button
-                onClick={() => {
-                  handleCameraClick();
+            <div className="px-4 pb-4">
+              <Textarea
+                ref={textareaRef}
+                placeholder="Describe your flowchart..."
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  // Adjust height after state update
+                  setTimeout(() => adjustTextareaHeight(), 0);
                 }}
-                variant="outline"
-                size="default"
-                className="flex-1 h-11 text-sm font-medium border-gray-200 hover:border-gray-300 transition-colors"
+                onKeyDown={handleKeyPress}
                 disabled={isLoading}
+                className="min-h-[80px] max-h-[200px] resize-none border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-sm bg-white placeholder:text-gray-500 text-gray-900 text-base px-4 py-3 leading-6 overflow-y-auto transition-all duration-200"
+                style={{
+                  height: '80px',
+                  wordWrap: 'break-word',
+                  whiteSpace: 'pre-wrap',
+                }}
+              />
+              <p
+                className="mt-2 ml-1 flex items-center gap-1.5 text-xs text-gray-400"
+                aria-live="polite"
               >
-                Upload Image
-              </Button>
-              <Button
-                onClick={handleSendMessage}
-                size="default"
-                className="flex-1 h-11 text-sm font-medium bg-blue-600 hover:bg-blue-700 transition-colors"
-                disabled={
-                  (!input.trim() && selectedImages.length === 0) || isLoading
-                }
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Sending
-                  </>
-                ) : (
-                  'Send'
+                {activeSendStatus && (
+                  <Loader2 className="h-3 w-3 animate-spin text-blue-500" />
                 )}
-              </Button>
-              <Button
-                onClick={handleRegenerate}
-                size="default"
-                className="flex-1 h-11 text-sm font-medium bg-green-500 border-green-500 text-white hover:bg-green-600 hover:border-green-600 transition-colors"
-                disabled={messages.length === 0 || isLoading}
-              >
-                Regenerate
-              </Button>
+                <span>{activeSendStatus ?? 'Press Enter to send'}</span>
+              </p>
+            </div>
+
+            <div className="px-4 pb-6">
+              <div className="flex gap-3">
+                <Button
+                  onClick={() => {
+                    handleCameraClick();
+                  }}
+                  variant="outline"
+                  size="default"
+                  className="flex-1 h-11 text-sm font-medium border-gray-200 hover:border-gray-300 transition-colors"
+                  disabled={isLoading}
+                >
+                  Upload Image
+                </Button>
+                <Button
+                  onClick={handleSendMessage}
+                  size="default"
+                  className="flex-1 h-11 text-sm font-medium bg-blue-600 hover:bg-blue-700 transition-colors"
+                  disabled={
+                    (!input.trim() && selectedImages.length === 0) || isLoading
+                  }
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Sending
+                    </>
+                  ) : (
+                    'Send'
+                  )}
+                </Button>
+                <Button
+                  onClick={handleRegenerate}
+                  size="default"
+                  className="flex-1 h-11 text-sm font-medium bg-green-500 border-green-500 text-white hover:bg-green-600 hover:border-green-600 transition-colors"
+                  disabled={messages.length === 0 || isLoading}
+                >
+                  Regenerate
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Login Modal for Guest Users - Direct login modal */}
