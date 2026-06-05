@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 // Schema for recording AI usage
 const recordUsageSchema = z.object({
+  generationId: z.string().optional(),
   type: z
     .enum(['flowchart_generation', 'canvas_analysis'])
     .default('flowchart_generation'),
@@ -35,16 +36,26 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const validatedData = recordUsageSchema.parse(body);
+    const metadata = {
+      ...validatedData.metadata,
+      generationId:
+        validatedData.generationId ?? validatedData.metadata.generationId,
+    };
+    const generationId =
+      typeof metadata.generationId === 'string'
+        ? metadata.generationId
+        : undefined;
 
     // Record successful flowchart generation
-    await recordAIUsage(session.user.id, validatedData.type, {
+    const usageId = await recordAIUsage(session.user.id, validatedData.type, {
+      generationId,
       tokensUsed: 0,
-      model: getFlowchartModelForMode(getUsageMode(validatedData.metadata)),
+      model: getFlowchartModelForMode(getUsageMode(metadata)),
       success: validatedData.success,
-      metadata: validatedData.metadata,
+      metadata,
     });
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, usageId, generationId });
   } catch (error) {
     console.error('Error recording AI usage:', error);
 

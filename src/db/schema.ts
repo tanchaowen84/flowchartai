@@ -1,4 +1,4 @@
-import { boolean, pgTable, text, timestamp, integer, jsonb, index } from "drizzle-orm/pg-core";
+import { boolean, pgTable, text, timestamp, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
 	id: text("id").primaryKey(),
@@ -106,6 +106,7 @@ export const flowcharts = pgTable("flowcharts", {
 export const aiUsage = pgTable("ai_usage", {
 	id: text("id").primaryKey(),
 	userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+	generationId: text('generation_id'),
 	type: text('type').notNull(), // 'flowchart_generation', 'canvas_analysis', etc.
 	tokensUsed: integer('tokens_used').default(0),
 	model: text('model'), // e.g. 'deepseek/deepseek-v4-flash'
@@ -117,6 +118,7 @@ export const aiUsage = pgTable("ai_usage", {
 	return {
 		userDateIdx: index('ai_usage_user_date_idx').on(table.userId, table.createdAt),
 		userTypeIdx: index('ai_usage_user_type_idx').on(table.userId, table.type),
+		userGenerationIdx: uniqueIndex('ai_usage_user_generation_idx').on(table.userId, table.type, table.generationId),
 	}
 });
 

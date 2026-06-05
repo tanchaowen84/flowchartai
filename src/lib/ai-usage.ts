@@ -231,22 +231,71 @@ export async function recordAIUsage(
     success?: boolean;
     errorMessage?: string;
     metadata?: Record<string, any>;
+    generationId?: string;
   } = {}
 ) {
   const db = await getDb();
+  const generationId = options.generationId;
+
+  if (generationId) {
+    const existingUsage = await db
+      .select({ id: aiUsage.id })
+      .from(aiUsage)
+      .where(
+        and(
+          eq(aiUsage.userId, userId),
+          eq(aiUsage.type, type),
+          eq(aiUsage.generationId, generationId)
+        )
+      )
+      .limit(1);
+
+    if (existingUsage[0]?.id) {
+      return existingUsage[0].id;
+    }
+  }
 
   const usageId = `ai_usage_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
-  await db.insert(aiUsage).values({
-    id: usageId,
-    userId,
-    type,
-    tokensUsed: options.tokensUsed || 0,
-    model: options.model,
-    success: options.success ?? true,
-    errorMessage: options.errorMessage,
-    metadata: options.metadata || {},
-  });
+  const insertedUsage = await db
+    .insert(aiUsage)
+    .values({
+      id: usageId,
+      userId,
+      generationId,
+      type,
+      tokensUsed: options.tokensUsed || 0,
+      model: options.model,
+      success: options.success ?? true,
+      errorMessage: options.errorMessage,
+      metadata: options.metadata || {},
+    })
+    .onConflictDoNothing({
+      target: [aiUsage.userId, aiUsage.type, aiUsage.generationId],
+    })
+    .returning({ id: aiUsage.id });
+
+  if (insertedUsage[0]?.id) {
+    return insertedUsage[0].id;
+  }
+
+  if (generationId) {
+    const existingUsage = await db
+      .select({ id: aiUsage.id })
+      .from(aiUsage)
+      .where(
+        and(
+          eq(aiUsage.userId, userId),
+          eq(aiUsage.type, type),
+          eq(aiUsage.generationId, generationId)
+        )
+      )
+      .limit(1);
+
+    if (existingUsage[0]?.id) {
+      return existingUsage[0].id;
+    }
+  }
 
   return usageId;
 }

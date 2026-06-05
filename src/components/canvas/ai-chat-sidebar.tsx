@@ -37,13 +37,9 @@ import {
   isValidImageFile,
 } from '@/lib/image-utils';
 import {
-  convertMermaidToExcalidraw,
-  countAiGeneratedElements,
   extractExistingMermaidCode,
   hasExistingAiFlowchart,
-  removeAiGeneratedElements,
 } from '@/lib/mermaid-converter';
-import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import {
   AlertCircle,
@@ -59,14 +55,26 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import {
+  createInitialFlowchartAgentState,
+  flowchartAgentReducer,
+} from './agent/flowchart-agent-reducer';
+import { mapLegacySseToFlowchartEvent } from './agent/flowchart-generation-client';
+import { createFlowchartGenerationId } from './agent/flowchart-generation-id';
+import {
+  type FlowchartSseParseResult,
+  createFlowchartSseParser,
+} from './agent/flowchart-sse-parser';
 import {
   type AgentResponsePhase,
   getAgentPhaseLabel,
   getComposerAvailability,
-  normalizeFlowchartSaveResult,
   selectSingleImage,
 } from './ai-chat-sidebar-state';
+import { saveFlowchartGeneration } from './flowchart-generation-save';
+import { renderFlowchartToCanvas } from './flowchart-renderer';
+import { buildFlowchartUsageRecordPayload } from './flowchart-usage-record';
 
 interface MessageContent {
   type: 'text' | 'image_url';
@@ -160,6 +168,11 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   onFlowchartRendered,
 }) => {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [, dispatchAgentEvent] = useReducer(
+    flowchartAgentReducer,
+    undefined,
+    createInitialFlowchartAgentState
+  );
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isStreamingResponse, setIsStreamingResponse] = useState(false);
@@ -182,6 +195,8 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const streamingMessageIdRef = useRef<string | null>(null);
+  const activeGenerationIdRef = useRef<string | null>(null);
+  const recordedUsageGenerationIdsRef = useRef<Set<string>>(new Set());
 
   const currentUser = useCurrentUser();
   const currentPath = useLocalePathname();
@@ -199,6 +214,13 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
     isLoading,
   });
   const activeAgentPhaseLabel = getAgentPhaseLabel(assistantResponsePhase);
+
+  const startFlowchartGeneration = () => {
+    const generationId = createFlowchartGenerationId();
+    activeGenerationIdRef.current = generationId;
+    dispatchAgentEvent({ type: 'generation.started', generationId });
+    return generationId;
+  };
 
   const scrollToBottom = () => {
     if (scrollAreaRef.current) {
@@ -276,6 +298,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       return;
     }
 
+    const generationId = startFlowchartGeneration();
     setIsLoading(true);
     setSendStatus(null);
 
@@ -336,7 +359,13 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       await waitForNextPaint();
 
       // Logged in user - check subscription limits after rendering the user's message
+      dispatchAgentEvent({ type: 'usage.check.started', generationId });
       const canUseAI = await checkUsageLimit();
+      dispatchAgentEvent({
+        type: 'usage.check.completed',
+        generationId,
+        allowed: canUseAI,
+      });
       if (!canUseAI) {
         setIsLoading(false);
         setSendStatus(null);
@@ -362,17 +391,21 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       // Create new abort controller for this request
       abortControllerRef.current = new AbortController();
 
-      await processAIConversation([
-        // Send complete conversation history for context
-        ...messages.map((msg) => ({
-          role: msg.role,
-          content: typeof msg.content === 'string' ? msg.content : msg.content,
-        })),
-        {
-          role: 'user',
-          content: userMessage.content,
-        },
-      ]);
+      await processAIConversation(
+        [
+          // Send complete conversation history for context
+          ...messages.map((msg) => ({
+            role: msg.role,
+            content:
+              typeof msg.content === 'string' ? msg.content : msg.content,
+          })),
+          {
+            role: 'user',
+            content: userMessage.content,
+          },
+        ],
+        generationId
+      );
 
       // 移除访客使用标记，改为在流程图成功生成后计费
       // if (!currentUser) {
@@ -431,6 +464,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       abortControllerRef.current = null;
       setIsStreamingResponse(false);
       streamingMessageIdRef.current = null;
+      activeGenerationIdRef.current = null;
     }
   };
 
@@ -708,71 +742,42 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
     setAssistantResponsePhase('idle');
     setIsStreamingResponse(false);
     streamingMessageIdRef.current = null;
+    activeGenerationIdRef.current = null;
   };
 
   const addFlowchartToCanvas = async (
     mermaidCode: string,
-    mode: 'replace' | 'extend' = 'replace'
+    mode: 'replace' | 'extend',
+    generationId: string
   ) => {
-    if (!excalidrawAPI) {
-      console.error('❌ ExcalidrawAPI not available');
-      toast({
-        title: 'Canvas not ready',
-        description:
-          'Please wait for the canvas to load before generating flowcharts.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
     console.log('✅ Adding flowchart to canvas with mode:', mode);
 
     try {
       setAssistantResponsePhase('rendering');
       setSendStatus(null);
+      dispatchAgentEvent({ type: 'canvas.render.started', generationId });
       await waitForNextPaint();
 
-      // Convert Mermaid to Excalidraw elements
-      const result = await convertMermaidToExcalidraw(mermaidCode);
-
-      if (!result.success) {
-        const conversionError = new Error(
-          result.error || 'Failed to convert flowchart'
-        );
-        (conversionError as any).details = result.details;
-        (conversionError as any).mermaid = mermaidCode;
-        throw conversionError;
-      }
-
-      if (!result.elements) {
-        throw new Error('No elements generated from flowchart');
-      }
-
-      // Get current elements
-      const currentElements = [...excalidrawAPI.getSceneElements()];
-      const aiElementsCount = countAiGeneratedElements(currentElements);
-
-      // 覆盖式落地：移除旧的 AI 元素，再添加最新生成的元素
-      const elementsWithoutAi = removeAiGeneratedElements(currentElements);
-      const newElements = [...elementsWithoutAi, ...result.elements];
-
-      // Update the scene with new elements (capture for undo/redo)
-      excalidrawAPI.updateScene({
-        elements: newElements,
-        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      const renderResult = await renderFlowchartToCanvas({
+        generationId,
+        mermaidCode,
+        mode,
+        excalidrawAPI: excalidrawAPI ?? null,
       });
 
-      // Zoom to fit the new flowchart elements
-      excalidrawAPI.scrollToContent(result.elements, {
-        fitToContent: true,
-        animate: true,
+      dispatchAgentEvent({
+        type: 'canvas.render.completed',
+        generationId,
+        elementCount: renderResult.elementCount,
       });
 
       // Show appropriate toast message based on mode and context
       const toastTitle =
-        aiElementsCount > 0 ? 'Flowchart updated!' : 'Flowchart added!';
+        renderResult.replacedAiElementCount > 0
+          ? 'Flowchart updated!'
+          : 'Flowchart added!';
       const toastDescription =
-        aiElementsCount > 0
+        renderResult.replacedAiElementCount > 0
           ? 'Previous AI flowchart replaced with updated version.'
           : 'Your AI-generated flowchart has been added to the canvas.';
 
@@ -781,21 +786,44 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         generatedAt: Date.now(),
       };
 
+      let saveStatus: 'saved' | 'failed' | 'skipped' = 'skipped';
+      let savedFlowchartId: string | undefined;
+
       if (onFlowchartRendered && currentUser) {
         setAssistantResponsePhase('saving');
         setSendStatus(null);
+        dispatchAgentEvent({ type: 'canvas.save.started', generationId });
         await waitForNextPaint();
 
-        const saveResult =
-          await normalizeFlowchartSaveResult(onFlowchartRendered);
+        const saveResult = await saveFlowchartGeneration({
+          generationId,
+          save: onFlowchartRendered,
+        });
 
-        if (saveResult && !saveResult.success) {
+        if (!saveResult.success) {
+          saveStatus = 'failed';
+          dispatchAgentEvent({
+            type: 'canvas.save.failed',
+            generationId,
+            error: {
+              code: 'save_failed',
+              message: saveResult.error || 'Please save manually.',
+            },
+          });
           toast({
             title: 'Flowchart added, save failed',
             description: saveResult.error || 'Please save manually.',
             variant: 'destructive',
           });
         } else {
+          saveStatus = 'saved';
+          savedFlowchartId = saveResult.flowchartId;
+          dispatchAgentEvent({
+            type: 'canvas.save.completed',
+            generationId,
+            flowchartId: saveResult.flowchartId,
+            saveStatus,
+          });
           setAssistantResponsePhase('saved');
           await waitForNextPaint();
           await new Promise((resolve) => setTimeout(resolve, 650));
@@ -804,24 +832,30 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
 
       // ✅ 只有流程图成功渲染后才计费
       void (async () => {
+        if (recordedUsageGenerationIdsRef.current.has(generationId)) {
+          return;
+        }
+
+        recordedUsageGenerationIdsRef.current.add(generationId);
+        dispatchAgentEvent({ type: 'usage.record.started', generationId });
+
         try {
           const recordResponse = await fetch('/api/ai/usage/record', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-              type: 'flowchart_generation',
-              success: true,
-              metadata: {
-                mode: mode,
-                mermaidLength: mermaidCode.length,
-                elementCount: result.elements?.length || 0,
-                // 添加图片模式标识，这样计费记录能区分来源
-                isImageMode: aiMode === 'image_to_flowchart',
+            body: JSON.stringify(
+              buildFlowchartUsageRecordPayload({
+                generationId,
+                mode,
+                mermaidCode,
+                elementCount: renderResult.elementCount,
+                saveStatus,
                 sourceMode: aiMode,
-              },
-            }),
+                flowchartId: savedFlowchartId,
+              })
+            ),
           });
 
           if (!recordResponse.ok) {
@@ -830,9 +864,37 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
               recordResponse.status,
               recordResponse.statusText
             );
+            recordedUsageGenerationIdsRef.current.delete(generationId);
+            dispatchAgentEvent({
+              type: 'usage.record.failed',
+              generationId,
+              error: {
+                code: 'usage_record_failed',
+                message: recordResponse.statusText,
+              },
+            });
+          } else {
+            dispatchAgentEvent({
+              type: 'usage.record.completed',
+              generationId,
+            });
           }
+          dispatchAgentEvent({ type: 'generation.completed', generationId });
         } catch (recordError) {
           console.error('Failed to record AI usage:', recordError);
+          recordedUsageGenerationIdsRef.current.delete(generationId);
+          dispatchAgentEvent({
+            type: 'usage.record.failed',
+            generationId,
+            error: {
+              code: 'usage_record_failed',
+              message:
+                recordError instanceof Error
+                  ? recordError.message
+                  : 'Failed to record usage.',
+            },
+          });
+          dispatchAgentEvent({ type: 'generation.completed', generationId });
         }
       })();
 
@@ -844,6 +906,18 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       finishActiveResponse();
     } catch (error) {
       console.error('Error adding flowchart to canvas:', error);
+      dispatchAgentEvent({
+        type: 'canvas.render.failed',
+        generationId,
+        error: {
+          code: (error as any)?.code || 'render_failed',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'An unexpected error occurred.',
+          details: (error as any)?.details,
+        },
+      });
       const errorMessage =
         error instanceof Error
           ? error.message
@@ -897,6 +971,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       return;
     }
 
+    const generationId = startFlowchartGeneration();
     setIsLoading(true);
     setSendStatus(null);
     setIsStreamingResponse(true);
@@ -905,7 +980,13 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
     try {
       await waitForNextPaint();
 
+      dispatchAgentEvent({ type: 'usage.check.started', generationId });
       const canUseAI = await checkUsageLimit();
+      dispatchAgentEvent({
+        type: 'usage.check.completed',
+        generationId,
+        allowed: canUseAI,
+      });
       if (!canUseAI) {
         setIsLoading(false);
         setSendStatus(null);
@@ -938,7 +1019,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         },
       ];
 
-      await processAIConversation(conversationPayload);
+      await processAIConversation(conversationPayload, generationId);
 
       // 移除即时计费逻辑，改为在流程图成功生成后计费
       // if (!currentUser) {
@@ -994,6 +1075,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       abortControllerRef.current = null;
       setIsStreamingResponse(false);
       streamingMessageIdRef.current = null;
+      activeGenerationIdRef.current = null;
     }
   };
 
@@ -1016,6 +1098,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       return;
     }
 
+    const generationId = startFlowchartGeneration();
     setIsLoading(true);
     setSendStatus(null);
 
@@ -1130,7 +1213,13 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       await waitForNextPaint();
 
       // Logged in user - check subscription limits after rendering the user's message
+      dispatchAgentEvent({ type: 'usage.check.started', generationId });
       const canUseAI = await checkUsageLimit();
+      dispatchAgentEvent({
+        type: 'usage.check.completed',
+        generationId,
+        allowed: canUseAI,
+      });
       if (!canUseAI) {
         setIsLoading(false);
         setSendStatus(null);
@@ -1167,7 +1256,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         },
       ];
 
-      await processAIConversation(conversationPayload);
+      await processAIConversation(conversationPayload, generationId);
 
       // 移除访客使用标记，改为在流程图成功生成后计费
       // if (!currentUser) {
@@ -1231,16 +1320,21 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       abortControllerRef.current = null;
       setIsStreamingResponse(false);
       streamingMessageIdRef.current = null;
+      activeGenerationIdRef.current = null;
     }
   };
 
   // 处理AI对话的核心函数，支持工具调用的递归处理
-  const processAIConversation = async (conversationMessages: any[]) => {
+  const processAIConversation = async (
+    conversationMessages: any[],
+    generationId: string
+  ) => {
     const canvasSnapshot = getCanvasState();
     const inferredMode = canvasSnapshot?.hasAiFlowchart ? 'extend' : 'replace';
 
     setSendStatus(null);
     setAssistantResponsePhase('thinking');
+    dispatchAgentEvent({ type: 'model.request.started', generationId });
 
     const response = await fetch('/api/ai/chat/flowchart', {
       method: 'POST',
@@ -1248,6 +1342,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
+        generationId,
         messages: conversationMessages,
         aiContext: {
           canvasSnapshot,
@@ -1360,58 +1455,94 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       setStreamingContent(nextContent);
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    const processParsedSseResult = async (
+      result: FlowchartSseParseResult
+    ): Promise<boolean> => {
+      for (const error of result.errors) {
+        console.warn('Failed to parse SSE data:', error);
+      }
 
-      const chunk = textDecoder.decode(value);
-      const lines = chunk.split('\n');
+      for (const data of result.events) {
+        const agentEvent = mapLegacySseToFlowchartEvent(data, generationId);
 
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-
-        try {
-          const data = JSON.parse(line.slice(6));
-
-          if (data.type === 'text' || data.type === 'content') {
+        if (agentEvent) {
+          dispatchAgentEvent(agentEvent);
+          if (agentEvent.type === 'assistant.delta') {
             setAssistantResponsePhase('idle');
             setSendStatus(null);
-            appendStreamingContent(data.content ?? '');
-          } else if (data.type === 'tool-call') {
-            if (data.toolName === 'generate_flowchart') {
-              mermaidCode = data.args.mermaid_code;
-              flowchartMode = data.args.mode || 'replace';
-              isFlowchartGenerated = true;
+            appendStreamingContent(agentEvent.delta);
+          } else if (agentEvent.type === 'tool.flowchart.generated') {
+            mermaidCode = agentEvent.mermaidCode;
+            flowchartMode = agentEvent.mode;
+            isFlowchartGenerated = true;
 
-              setAssistantResponsePhase('generating_flowchart');
-              setSendStatus(null);
-              await waitForNextPaint();
-            } else if (data.toolName === 'get_canvas_state') {
-              setAssistantResponsePhase('thinking');
-              setSendStatus(null);
-              pendingToolCalls.push({
-                toolCallId: data.toolCallId,
-                toolName: data.toolName,
-                args: data.args,
-              });
-            }
-          } else if (data.type === 'tool-result') {
-            console.log('Tool result:', data.result);
-          } else if (data.type === 'finish') {
-            if (
-              !data.toolCallsCompleted &&
-              !accumulatedContent.trim() &&
-              data.content
-            ) {
-              setStreamingContent(data.content);
-            }
-          } else if (data.type === 'done' || data === '[DONE]') {
-            break;
+            setAssistantResponsePhase('generating_flowchart');
+            setSendStatus(null);
+            await waitForNextPaint();
           }
-        } catch (error) {
-          console.warn('Failed to parse SSE data:', line);
+        } else if (data.type === 'text' || data.type === 'content') {
+          setAssistantResponsePhase('idle');
+          setSendStatus(null);
+          appendStreamingContent(data.content ?? '');
+        } else if (data.type === 'tool-call') {
+          if (data.toolName === 'get_canvas_state') {
+            setAssistantResponsePhase('thinking');
+            setSendStatus(null);
+            pendingToolCalls.push({
+              toolCallId: data.toolCallId,
+              toolName: data.toolName,
+              args: data.args,
+            });
+          }
+        } else if (data.type === 'tool-result') {
+          console.log('Tool result:', data.result);
+        } else if (data.type === 'finish') {
+          if (
+            !data.toolCallsCompleted &&
+            !accumulatedContent.trim() &&
+            data.content
+          ) {
+            setStreamingContent(data.content);
+          }
+        } else if (data.type === 'error') {
+          const streamError = new Error(
+            data.error || 'An error occurred while processing your request.'
+          );
+          dispatchAgentEvent({
+            type: 'generation.failed',
+            generationId,
+            error: {
+              code: 'stream_error',
+              message: streamError.message,
+            },
+          });
+          throw streamError;
         }
       }
+
+      return result.done;
+    };
+
+    const sseParser = createFlowchartSseParser();
+    let streamDone = false;
+
+    while (!streamDone) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        const trailing = textDecoder.decode();
+
+        if (trailing) {
+          streamDone = await processParsedSseResult(sseParser.push(trailing));
+        }
+
+        streamDone =
+          (await processParsedSseResult(sseParser.flush())) || streamDone;
+        break;
+      }
+
+      const chunk = textDecoder.decode(value, { stream: true });
+      streamDone = await processParsedSseResult(sseParser.push(chunk));
     }
 
     if (pendingToolCalls.length > 0) {
@@ -1444,7 +1575,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         },
       ];
 
-      return await processAIConversation(updatedMessages);
+      return await processAIConversation(updatedMessages, generationId);
     }
 
     if (messageCreated) {
@@ -1485,7 +1616,9 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
         flowchartMode,
         excalidrawAPIReady: !!excalidrawAPI,
       });
-      await addFlowchartToCanvas(mermaidCode, flowchartMode);
+      await addFlowchartToCanvas(mermaidCode, flowchartMode, generationId);
+    } else {
+      dispatchAgentEvent({ type: 'generation.completed', generationId });
     }
   };
 
@@ -1497,6 +1630,11 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
   };
 
   const handleStopGeneration = () => {
+    const generationId = activeGenerationIdRef.current;
+    if (generationId) {
+      dispatchAgentEvent({ type: 'generation.cancelled', generationId });
+    }
+
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       setIsLoading(false);
@@ -1505,6 +1643,7 @@ const AiChatSidebar: React.FC<AiChatSidebarProps> = ({
       setIsStreamingResponse(false);
       streamingMessageIdRef.current = null;
     }
+    activeGenerationIdRef.current = null;
   };
 
   const handleNewConversation = () => {
