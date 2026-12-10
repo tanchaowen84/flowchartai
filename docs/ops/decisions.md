@@ -2,6 +2,13 @@
 
 最新的在最上面。每条四部分：决定（谁定的、原话）、数据、改动、之后。站长原话照抄；没找到原话的写「原话待补」，不编。「之后」一栏到期回来补，它最重要。
 
+## D6 · 2026-12-10 · 上线内页 /code-to-flowchart
+
+- 决定：运营这边（D1 授权：内页做完、过第 9 步检查直接上线）。站长同日在对话里回「Yes, merge and deploy」。
+- 数据：Trends 30 天「flowchart maker from code」飙升；code to flowchart 美国约 720 次/月，首页结果是 Facebook / Quora / YouTube，没有专门的工具页。
+- 改动：PR #39（合并提交 51906e6），部署 flowchartai-ozlvs1mhd → flowchartai.org。页面带代码框 + 语言选择，走现有文字生成流程；进 sitemap、llms.txt、页脚；algorithm-and-flowchart 博客加一条内链。检查：生产构建通过；线上 200、标题和 canonical 对、有 FAQ 结构化数据；1366 和 375 宽看过，手机无横向滚动；IndexNow 202。没测：登录后真生成一次（本地没测试号）。
+- 之后：2026-12-13 看收录；2026-12-24 看 GSC 有没有 code to flowchart 的展示和点击；2027-01-07 看这页带来的注册。
+
 ## D5 · 2026-12-10 · 不充 OpenRouter，生成换成我们的 OpenAI（gpt-6.2-sol，medium 推理）
 
 - 决定：站长 12-10（`~/knowledge/decisions.md` 暂无这一条，原话照抄）：「我们直接换openai，图片文字都可以直接openai啦…模型直接用6.2 sol medium就好了」；不再充 OpenRouter，用 OpenAI 赠送额度，没成本。
