@@ -4,6 +4,7 @@ FlowchartAI creates editable diagrams from text or one image, supports natural-l
 
 ## Product
 - [AI flowchart editor](https://flowchartai.org/): Start a diagram from a description or an image.
+- [Code to flowchart](https://flowchartai.org/code-to-flowchart): Paste Python, JavaScript, Java, C or pseudocode and get an editable flowchart of its control flow.
 - [Pricing](https://flowchartai.org/pricing): Current Credits subscriptions and one-time packs. Eligible historical Creem plans retain their allowance. Manual edits, save and download have no AI charge.
 - [Blog](https://flowchartai.org/blog): Flowchart symbols, process diagrams and practical examples.
 
