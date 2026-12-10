@@ -42,6 +42,11 @@ export function getFooterLinks(): NestedMenuItem[] {
           href: '/code-to-flowchart',
           external: false,
         },
+        {
+          title: 'AI Workflow Diagram Generator',
+          href: '/ai-workflow-diagram-generator',
+          external: false,
+        },
       ],
     },
     {
