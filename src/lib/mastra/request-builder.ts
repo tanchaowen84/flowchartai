@@ -33,14 +33,6 @@ function stringifyMessageContent(content: unknown): string {
     .join('\n');
 }
 
-export function buildGatewayModelId(model: string): string {
-  const normalized = model.trim();
-  if (!normalized) throw new Error('Flowchart model id is not configured');
-  return normalized.startsWith('openrouter/')
-    ? normalized
-    : `openrouter/${normalized}`;
-}
-
 export function buildMastraRequestMessages({
   mode,
   messages,

@@ -8,6 +8,7 @@ import { auth } from '@/lib/auth';
 import {
   FIRST_DIAGRAM_COMPUTE_LIMIT,
   billingEnabled,
+  billingRateForMode,
 } from '@/lib/billing/policy';
 import {
   type UsageCollector,
@@ -47,10 +48,7 @@ import {
   createNativeModel,
   getNativeModelForMode,
 } from '@/lib/mastra/native-model';
-import {
-  buildGatewayModelId,
-  buildMastraRequestMessages,
-} from '@/lib/mastra/request-builder';
+import { buildMastraRequestMessages } from '@/lib/mastra/request-builder';
 import { runGuardedFlowchartAgent } from '@/lib/mastra/route-guard';
 import { createMastraStreamMapper } from '@/lib/mastra/stream-protocol';
 import { headers } from 'next/headers';
@@ -403,7 +401,6 @@ export async function POST(request: Request): Promise<Response> {
       }
     | undefined;
   let replay: any = null;
-  let legacyAllowance = false;
   const v1 = billingEnabled();
   const taskId = body.billingTaskId || randomUUID();
   if (v1 && !/^[a-zA-Z0-9_-]{16,80}$/.test(taskId))
@@ -419,11 +416,7 @@ export async function POST(request: Request): Promise<Response> {
       {
         getSession: async () =>
           auth.api.getSession({ headers: await headers() }),
-        checkUsage: async (userId) => {
-          const usage = await canUserUseAI(userId);
-          legacyAllowance = v1 && usage.billingMode === 'legacy';
-          return usage;
-        },
+        checkUsage: async (userId) => canUserUseAI(userId),
         moderate: async (prompt, userId) =>
           screenPromptWithCreem({
             prompt,
@@ -489,21 +482,17 @@ export async function POST(request: Request): Promise<Response> {
                 fetch,
                 task.budget < estimatedBudget
                   ? FIRST_DIAGRAM_COMPUTE_LIMIT
-                  : undefined
+                  : undefined,
+                billingRateForMode(requestedMode)
               ),
               document: nativeDocument,
               firstDiagram: task.firstDiagram,
             };
           }
-          const model = v1
-            ? createNativeModel(requestedMode, {
-                model: modelId,
-                fetch: billingContext!.collector.fetch,
-                billing: !legacyAllowance,
-              })
-            : nativeDocument
-              ? createNativeModel(requestedMode)
-              : buildGatewayModelId(modelId);
+          const model = createNativeModel(requestedMode, {
+            model: modelId,
+            fetch: v1 ? billingContext!.collector.fetch : undefined,
+          });
 
           logFlowchartDiagnostic({
             requestId,
@@ -529,8 +518,8 @@ export async function POST(request: Request): Promise<Response> {
               ...(nativeDocument
                 ? nativeModelSettings(getNativeModelForMode(requestedMode))
                 : {
-                    temperature: requestedMode === IMAGE_MODE ? 0.3 : 0.7,
-                    maxOutputTokens: 4096,
+                    // Reasoning tokens share this budget with the answer.
+                    maxOutputTokens: 16000,
                     maxRetries: 1,
                   }),
             },

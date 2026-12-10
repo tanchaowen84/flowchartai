@@ -1,27 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getFlowchartModelForMode } from './ai-models';
-import { buildGatewayModelId } from './mastra/request-builder';
+import { FLOWCHART_AI_MODEL, getFlowchartModelForMode } from './ai-models';
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
 describe('flowchart model routing', () => {
-  it('routes text requests through the configured OpenRouter Gateway model', () => {
-    vi.stubEnv('FLOWCHART_TEXT_MODEL', 'deepseek/custom-text');
-    expect(
-      buildGatewayModelId(
-        getFlowchartModelForMode('text_to_flowchart')
-      )
-    ).toBe('openrouter/deepseek/custom-text');
+  it('uses one OpenAI model for text and image by default', () => {
+    expect(getFlowchartModelForMode('text_to_flowchart')).toBe(
+      FLOWCHART_AI_MODEL
+    );
+    expect(getFlowchartModelForMode('image_to_flowchart')).toBe(
+      FLOWCHART_AI_MODEL
+    );
   });
 
-  it('routes image requests through the independently configured multimodal model', () => {
-    vi.stubEnv('FLOWCHART_IMAGE_MODEL', 'bytedance-seed/custom-vision');
-    expect(
-      buildGatewayModelId(
-        getFlowchartModelForMode('image_to_flowchart')
-      )
-    ).toBe('openrouter/bytedance-seed/custom-vision');
+  it('still honours per-mode env overrides', () => {
+    vi.stubEnv('FLOWCHART_IMAGE_MODEL', 'custom-vision');
+    expect(getFlowchartModelForMode('image_to_flowchart')).toBe(
+      'custom-vision'
+    );
   });
 });

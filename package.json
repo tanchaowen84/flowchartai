@@ -32,6 +32,7 @@
     "test-blog-cdn": "node scripts/test-blog-cdn-images.js"
   },
   "dependencies": {
+    "@ai-sdk/openai": "4.0.16",
     "@aws-sdk/client-s3": "^3.758.0",
     "@aws-sdk/s3-request-presigner": "^3.758.0",
     "@better-fetch/fetch": "^1.1.18",

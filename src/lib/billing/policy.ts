@@ -1,5 +1,5 @@
 /** Server-owned offers and versioned rates. Provider identifiers are resolved only on the server. */
-export const RATE_VERSION = '2026-10-14-v1';
+export const RATE_VERSION = '2026-12-10-v1';
 export const BILLING_OFFERS = {
   starter_month: {
     plan: 'starter',
@@ -88,6 +88,8 @@ export interface ModelCallUsage {
   cost?: number;
   generationId?: string;
   platformFunded?: boolean;
+  /** Billing rate key when it differs from the provider model id. */
+  rate?: string;
 }
 // Units per token: 1 credit = 100000 units. Integers avoid monetary float drift.
 const RATES: Record<string, { input: number; cached: number; output: number }> =
@@ -95,11 +97,26 @@ const RATES: Record<string, { input: number; cached: number; output: number }> =
     'deepseek/deepseek-v4-pro': { input: 200, cached: 20, output: 400 },
     'deepseek/deepseek-v4-flash': { input: 20, cached: 5, output: 40 },
     'bytedance-seed/seed-2.0-mini': { input: 20, cached: 20, output: 80 },
+    // OpenAI switch 2026-12-10: users keep paying what each mode cost before
+    // (text = DeepSeek V4 Pro, image = Seed 2.0 Mini). Reasoning is not billed,
+    // as those models ran with thinking off.
+    'flowchart-text-2026-12': { input: 200, cached: 20, output: 400 },
+    'flowchart-image-2026-12': { input: 20, cached: 20, output: 80 },
   };
+const VISIBLE_OUTPUT_ONLY = new Set([
+  'flowchart-text-2026-12',
+  'flowchart-image-2026-12',
+]);
+export function billingRateForMode(mode: string): string {
+  return mode === 'image_to_flowchart'
+    ? 'flowchart-image-2026-12'
+    : 'flowchart-text-2026-12';
+}
 export function creditsForCalls(calls: ModelCallUsage[]): number {
   let units = 0;
   for (const call of calls) {
-    const rate = RATES[call.model.replace(/^openrouter\//, '')];
+    const rateKey = call.rate ?? call.model.replace(/^openrouter\//, '');
+    const rate = RATES[rateKey];
     if (!rate) throw new Error('Unconfigured model billing rate');
     if (
       ![call.input, call.cached, call.output].every(
@@ -109,10 +126,13 @@ export function creditsForCalls(calls: ModelCallUsage[]): number {
     )
       throw new Error('Invalid model usage');
     if (call.platformFunded) continue;
+    const output = VISIBLE_OUTPUT_ONLY.has(rateKey)
+      ? Math.max(0, call.output - (call.reasoning ?? 0))
+      : call.output;
     units +=
       (call.input - call.cached) * rate.input +
       call.cached * rate.cached +
-      call.output * rate.output;
+      output * rate.output;
     if (!Number.isSafeInteger(units))
       throw new Error('Usage exceeds safe integer range');
   }
