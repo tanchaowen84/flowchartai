@@ -2,12 +2,12 @@
 
 最新的在最上面。每条四部分：决定（谁定的、原话）、数据、改动、之后。站长原话照抄；没找到原话的写「原话待补」，不编。「之后」一栏到期回来补，它最重要。
 
-## D5 · 2026-12-10 · 不充 OpenRouter，生成换成我们的 OpenAI
+## D5 · 2026-12-10 · 不充 OpenRouter，生成换成我们的 OpenAI（gpt-6.2-sol，medium 推理）
 
-- 决定：站长（经主会话转述）。原话：「不充 OpenRouter，AI 生成（文字和图片）直接换成我们的 OpenAI。」
-- 数据：见 D3（11-24 起生成 0 成功；OpenRouter 余额为负）。
-- 改动：另一个会话「flowchart-openai」改代码并上线；运营会话不碰 `route.ts`。
-- 之后：上线后看 `result_delivered` 和 `cost_recorded` 是否回到每天约 50 / 70；恢复后放开内页（`/code-to-flowchart`）。模型换了，单次成本和积分扣法也要看一眼（`cost_recorded` 的 model 字段）。
+- 决定：站长（经主会话转述）。原话：「我们直接换openai，图片文字都可以直接openai啦…模型直接用6.2 sol medium就好了」；不再充 OpenRouter，用 OpenAI 赠送额度，没成本。
+- 数据：见 D3（11-24 起生成 0 成功；OpenRouter 充 $143、用 $143.17）。API 模型列表里真实 ID 是 `gpt-6.2-sol`。本地真跑：文字 12 秒 16 个形状扣 11 积分，图片 22 秒 12 个形状扣 4 积分。
+- 改动：PR 分支 `claude/openai-switch-783056`（提交 0c3726e）：Mastra 智能体里换成 AI SDK 的 OpenAI 提供方（Responses API），文字和图片都用 `gpt-6.2-sol`、reasoning effort = medium；去掉 OpenRouter 路由。积分照旧价：文字按原 V4 Pro 费率、图片按原 Seed 2.0 Mini 费率，推理 token 不计费（以前这两个模型都关着思考），所以用户每张图花的积分和以前差不多。生产要加环境变量 `OPENAI_API_KEY`（Vercel → flowchartai → Settings → Environment Variables，Production）。
+- 之后：2026-12-13 看 Site Insights `result_delivered` 每天是否回到以前约 54 次、`cost_recorded` 约 70；2026-12-17 再看一次并看那位 $9 印尼买家是否成功生成（D4）。没回来就查服务器日志 `flowchart-diagnostics`。
 
 ## D4 · 2026-12-10 · 不主动退款；12-10 那位 $9 买家不退
 
