@@ -20,6 +20,7 @@ function getEnabledStaticRoutes(): string[] {
     '/flowchart-api',
     '/mcp',
     '/code-to-flowchart',
+    '/ai-workflow-diagram-generator',
     '/developers/docs',
     '/about',
     '/contact',

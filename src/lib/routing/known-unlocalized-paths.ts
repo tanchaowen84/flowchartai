@@ -7,6 +7,7 @@ const EXACT_PATHS = new Set([
   '/flowchart-api',
   '/mcp',
   '/code-to-flowchart',
+  '/ai-workflow-diagram-generator',
   '/developers',
   '/developers/docs',
   '/developers/consent',
