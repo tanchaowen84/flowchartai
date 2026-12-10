@@ -45,7 +45,7 @@
 | 访问、注册、生成、付款框、结账、付款、退款、成本 | Site Insights，站点 id `flowchart`（`~/.claude/skills/product-growth/scripts/site_insights.py`，key 在 `~/.claude/secrets/site-insights.env`）；时区 Asia/Shanghai；导出时排除 `engagement`，`save_succeeded` 很多（自动保存），按需排除 |
 | 来源和落地页 | Site Insights `page_view.properties`（referrer、utm）；首次来源 cookie `flowchart_acquisition`（30 天） |
 | 老的 Plausible | `myplausible.app`，key 在 `~/.claude/secrets/plausible.env`；2026-11-07 前服务端事件的国家是错的 |
-| Google 搜索 | GSC `sc-domain:flowchartai.org`（gsc MCP 目前没权限，见 checklist 第 2 行）；Bing 用 `bwt` |
+| Google 搜索 | GSC `sc-domain:flowchartai.org`（gsc MCP，927 账号是所有者，2026-12-10 起）；Bing 用 `bwt` |
 | Waffo 订单 | pancake.waffo.ai，商店「FlowchartAI」（默认商店是 SpriteFuse，先切换） |
 | Creem 老订阅续费 | creem.io 后台（Site Insights 还没归一 Creem 续费和退款） |
 | 实验模块 | 已建好、默认关：`docs/analytics-experiments.md`、`src/analytics/experiment-*.ts` |
