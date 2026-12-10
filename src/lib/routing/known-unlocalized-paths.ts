@@ -6,6 +6,7 @@ const EXACT_PATHS = new Set([
   '/pricing',
   '/flowchart-api',
   '/mcp',
+  '/code-to-flowchart',
   '/developers',
   '/developers/docs',
   '/developers/consent',

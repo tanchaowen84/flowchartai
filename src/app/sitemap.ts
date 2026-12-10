@@ -19,6 +19,7 @@ function getEnabledStaticRoutes(): string[] {
     '/pricing',
     '/flowchart-api',
     '/mcp',
+    '/code-to-flowchart',
     '/developers/docs',
     '/about',
     '/contact',

@@ -37,6 +37,11 @@ export function getFooterLinks(): NestedMenuItem[] {
           href: Routes.FAQ,
           external: false,
         },
+        {
+          title: 'Code to Flowchart',
+          href: '/code-to-flowchart',
+          external: false,
+        },
       ],
     },
     {
