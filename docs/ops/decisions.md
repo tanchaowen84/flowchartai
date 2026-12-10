@@ -16,6 +16,7 @@
 - 改动：PR 分支 `claude/openai-switch-783056`（提交 0c3726e）：Mastra 智能体里换成 AI SDK 的 OpenAI 提供方（Responses API），文字和图片都用 `gpt-6.2-sol`、reasoning effort = medium；去掉 OpenRouter 路由。积分照旧价：文字按原 V4 Pro 费率、图片按原 Seed 2.0 Mini 费率，推理 token 不计费（以前这两个模型都关着思考），所以用户每张图花的积分和以前差不多。生产要加环境变量 `OPENAI_API_KEY`（Vercel → flowchartai → Settings → Environment Variables，Production）。
 - 已知缺口：线上没有用测试号在页面上跑文字 / 图片（Ego 里没登录测试号，生产库查测试号被拦，不能在线上输密码）；主会话定改为：上线后看服务器日志有没有 OpenAI 报错 + Site Insights `result_delivered` / `cost_recorded` 几小时内有没有真实用户结果，没有就回滚。
 - 之后：2026-12-13 看 Site Insights `result_delivered` 每天是否回到以前约 54 次、`cost_recorded` 约 70；2026-12-17 再看一次并看那位 $9 印尼买家是否成功生成（D4）。没回来就查服务器日志 `flowchart-diagnostics`。
+  - 12-10 21:08 首次回看：部署（16:56）后 7 次生成开始、7 次交付（100%），`cost_recorded` 19；11-24 以来第一次大于 0。生成恢复（看到的数）。每天的量 12-13 再看。
 
 ## D4 · 2026-12-10 · 不主动退款；12-10 那位 $9 买家不退
 
@@ -30,6 +31,7 @@
 - 数据：Site Insights `result_delivered` 和 `cost_recorded` 11-24 起每天 0（之前约 54 / 77）；Plausible「Flowchart Export Ready」同样 0；11-14 后没有部署；站长 OpenRouter 账户充值 $143、已用 $143.17。
 - 改动：无代码改动。写进 `funnel.md`、`log/2026-12-10.md`，发消息给主会话。
 - 之后：充值后 1 小时内看 `result_delivered` 是否恢复；12-17 看付款框和付款是否回到 11 月中旬水平（每天约 12 次付款框）。
+  - 12-10：没充值，换成了 OpenAI（D5），换完 4 小时内交付恢复（7/7）。
 
 ## D2 · 2026-12-10 · 第 7 步第一天：外链从首页开始，内页先报机会不上线
 
