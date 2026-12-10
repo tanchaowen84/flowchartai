@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+Site operations (daily ops, owner authorization table, decisions, refund policy) live in `docs/ops/CLAUDE.md`; read it first for any ops, growth or customer-support task.
+
 FlowchartAI runs on Next.js 15 with TypeScript and deploys to Vercel. Follow these conventions when contributing.
 
 ## Project Structure & Module Organization
