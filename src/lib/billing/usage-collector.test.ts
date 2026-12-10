@@ -48,6 +48,8 @@ it('reads OpenAI Responses usage and bills visible output at the mode rate', () 
     reasoning: 300,
     generationId: 'resp_1',
   });
+  // 600*$2 + 400*$0.10 + 500*$10 per 1M tokens
+  expect(call.cost).toBeCloseTo(0.00624, 8);
   // 600*200 + 400*20 + (500-300)*400 = 208000 units -> 3 credits
   expect(creditsForCalls([call])).toBe(3);
 });

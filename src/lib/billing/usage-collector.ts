@@ -4,6 +4,28 @@ export interface UsageCollector {
   finish: () => Promise<ModelCallUsage[]>;
   receipts: () => Promise<ModelCallUsage[]>;
 }
+/**
+ * OpenAI list prices in USD per 1M tokens (developers.openai.com pricing,
+ * checked 2026-12-10). OpenAI returns no cost, so cost_recorded uses these.
+ */
+const LIST_PRICE_PER_M: Record<
+  string,
+  { input: number; cached: number; output: number }
+> = {
+  'gpt-6.2-sol': { input: 2, cached: 0.1, output: 10 },
+};
+function listCost(
+  model: string,
+  input: number,
+  cached: number,
+  output: number
+): number | undefined {
+  const p = LIST_PRICE_PER_M[model];
+  if (!p) return undefined;
+  return (
+    ((input - cached) * p.input + cached * p.cached + output * p.output) / 1e6
+  );
+}
 /** Reads token usage from an OpenAI Responses (or Chat Completions) body. */
 export function parseProviderReceipt(
   text: string,
@@ -32,17 +54,21 @@ export function parseProviderReceipt(
   const output = last?.output_tokens ?? last?.completion_tokens;
   if (!Number.isSafeInteger(input) || !Number.isSafeInteger(output))
     throw new Error('Provider usage receipt is missing');
+  const cached =
+    (last.input_tokens_details ?? last.prompt_tokens_details)?.cached_tokens ??
+    0;
   const call: ModelCallUsage = {
     model,
     input,
     output,
-    cached:
-      (last.input_tokens_details ?? last.prompt_tokens_details)
-        ?.cached_tokens ?? 0,
+    cached,
     reasoning:
       (last.output_tokens_details ?? last.completion_tokens_details)
         ?.reasoning_tokens ?? 0,
-    cost: typeof last.cost === 'number' ? last.cost : undefined,
+    cost:
+      typeof last.cost === 'number'
+        ? last.cost
+        : listCost(model, input, cached, output),
     generationId,
     ...(rate ? { rate } : {}),
   };
