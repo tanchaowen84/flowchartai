@@ -4,9 +4,11 @@ export interface UsageCollector {
   finish: () => Promise<ModelCallUsage[]>;
   receipts: () => Promise<ModelCallUsage[]>;
 }
-export function parseOpenRouterReceipt(
+/** Reads token usage from an OpenAI Responses (or Chat Completions) body. */
+export function parseProviderReceipt(
   text: string,
-  model: string
+  model: string,
+  rate?: string
 ): ModelCallUsage {
   let last: any;
   let generationId: string | undefined;
@@ -20,24 +22,29 @@ export function parseOpenRouterReceipt(
   for (const line of lines) {
     try {
       const data = JSON.parse(line);
-      generationId = data.id ?? generationId;
-      if (data.usage) last = data.usage;
+      // Responses API streams the final usage inside response.completed.
+      const body = data.response ?? data;
+      generationId = body.id ?? generationId;
+      if (body.usage) last = body.usage;
     } catch {}
   }
-  if (
-    !last ||
-    !Number.isSafeInteger(last.prompt_tokens) ||
-    !Number.isSafeInteger(last.completion_tokens)
-  )
+  const input = last?.input_tokens ?? last?.prompt_tokens;
+  const output = last?.output_tokens ?? last?.completion_tokens;
+  if (!Number.isSafeInteger(input) || !Number.isSafeInteger(output))
     throw new Error('Provider usage receipt is missing');
-  const call = {
+  const call: ModelCallUsage = {
     model,
-    input: last.prompt_tokens,
-    output: last.completion_tokens,
-    cached: last.prompt_tokens_details?.cached_tokens ?? 0,
-    reasoning: last.completion_tokens_details?.reasoning_tokens ?? 0,
+    input,
+    output,
+    cached:
+      (last.input_tokens_details ?? last.prompt_tokens_details)
+        ?.cached_tokens ?? 0,
+    reasoning:
+      (last.output_tokens_details ?? last.completion_tokens_details)
+        ?.reasoning_tokens ?? 0,
     cost: typeof last.cost === 'number' ? last.cost : undefined,
     generationId,
+    ...(rate ? { rate } : {}),
   };
   creditsForCalls([call]);
   return call;
@@ -45,7 +52,8 @@ export function parseOpenRouterReceipt(
 export function createUsageCollector(
   model: string,
   transport: typeof fetch = fetch,
-  creditLimit?: number
+  creditLimit?: number,
+  rate?: string
 ): UsageCollector {
   const pending: Promise<ModelCallUsage>[] = [];
   const wrapped: typeof fetch = async (input, init) => {
@@ -63,7 +71,7 @@ export function createUsageCollector(
       const receipt = response
         .clone()
         .text()
-        .then((text) => parseOpenRouterReceipt(text, model));
+        .then((text) => parseProviderReceipt(text, model, rate));
       // Attach a rejection handler immediately; finish still reports incomplete receipts and prevents billing.
       receipt.catch(() => undefined);
       pending.push(receipt);

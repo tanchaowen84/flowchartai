@@ -1,7 +1,10 @@
 import type { AiAssistantMode } from '@/lib/ai-modes';
 
-export const TEXT_TO_FLOWCHART_MODEL = 'deepseek/deepseek-v4-flash';
-export const IMAGE_TO_FLOWCHART_MODEL = 'bytedance-seed/seed-2.0-mini';
+/** One OpenAI model for text and image flowcharts (owner decision 2026-12-10). */
+export const FLOWCHART_AI_MODEL = 'gpt-6.2-sol';
+export const FLOWCHART_REASONING_EFFORT = 'medium';
+export const TEXT_TO_FLOWCHART_MODEL = FLOWCHART_AI_MODEL;
+export const IMAGE_TO_FLOWCHART_MODEL = FLOWCHART_AI_MODEL;
 
 export function getFlowchartModelForMode(mode: AiAssistantMode): string {
   if (mode === 'image_to_flowchart') {

@@ -1,19 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildGatewayModelId,
-  buildMastraRequestMessages,
-} from './request-builder';
+import { buildMastraRequestMessages } from './request-builder';
 
 describe('Mastra request builder', () => {
-  it('normalizes OpenRouter model ids exactly once', () => {
-    expect(buildGatewayModelId('deepseek/deepseek-v4-flash')).toBe(
-      'openrouter/deepseek/deepseek-v4-flash'
-    );
-    expect(buildGatewayModelId('openrouter/bytedance-seed/seed-2.0-mini')).toBe(
-      'openrouter/bytedance-seed/seed-2.0-mini'
-    );
-  });
-
   it('builds a bounded text transcript for the text model path', () => {
     const result = buildMastraRequestMessages({
       mode: 'text_to_flowchart',

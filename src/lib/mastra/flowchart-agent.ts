@@ -1,10 +1,9 @@
-import { getFlowchartModelForMode } from '@/lib/ai-models';
 import { Agent } from '@mastra/core/agent';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { canvasCommandSchema, diagramPatchSchema } from '../diagram/contracts';
 import { createCanvasCommand } from './canvas-command';
-import { buildGatewayModelId } from './request-builder';
+import { createNativeModel } from './native-model';
 
 export const flowchartCanvasToolInputSchema = z
   .object({
@@ -53,7 +52,7 @@ export const flowchartAgent = new Agent({
   name: 'FlowchartAgent',
   instructions:
     'You are FlowchartAgent. Help users understand, create, and edit diagrams. Use generate_flowchart only when a canvas mutation is needed.',
-  model: buildGatewayModelId(getFlowchartModelForMode('text_to_flowchart')),
+  model: createNativeModel('text_to_flowchart'),
   tools: {
     generate_flowchart: flowchartCanvasTool,
   },

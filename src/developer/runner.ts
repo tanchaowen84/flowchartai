@@ -1,5 +1,5 @@
 /** Uses the website's native Agent, command engine and full-task usage collector. */
-import type { ModelCallUsage } from '@/lib/billing/policy';
+import { type ModelCallUsage, billingRateForMode } from '@/lib/billing/policy';
 import { createUsageCollector } from '@/lib/billing/usage-collector';
 import { prepareDrawioCommand } from '@/lib/drawio/command';
 import {
@@ -28,11 +28,16 @@ export interface NativeTaskResult {
 export async function runNativeTask(
   document: DrawioDocument,
   input: GenerationInput,
-  legacy: boolean
+  _legacy: boolean
 ): Promise<NativeTaskResult> {
   const mode = input.image ? 'image_to_flowchart' : 'text_to_flowchart';
   const modelId = getNativeModelForMode(mode);
-  const collector = createUsageCollector(modelId);
+  const collector = createUsageCollector(
+    modelId,
+    fetch,
+    undefined,
+    billingRateForMode(mode)
+  );
   try {
     const messages = [
       {
@@ -57,7 +62,6 @@ export async function runNativeTask(
         model: createNativeModel(mode, {
           model: modelId,
           fetch: collector.fetch,
-          billing: !legacy,
         }),
         instructions: nativeAgentInstructions(document, [], input.prompt),
         maxSteps: 5,

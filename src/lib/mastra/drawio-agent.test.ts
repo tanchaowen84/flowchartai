@@ -160,16 +160,6 @@ it.each([
             ],
           },
         };
-        const event = (choices: unknown[]) =>
-          'data: ' +
-          JSON.stringify({
-            id: 'test-' + requests,
-            object: 'chat.completion.chunk',
-            created: 1,
-            model: 'deepseek/deepseek-v4-pro',
-            choices,
-          }) +
-          '\n\n';
         const toolName =
           readSkill && requests < 3
             ? requests === 1
@@ -182,28 +172,55 @@ it.each([
             : toolName === 'skill_read'
               ? { skillName: 'drawio-native', path: 'references/styles.md' }
               : input;
+        const item = {
+          type: 'function_call',
+          id: 'fc_' + requests,
+          call_id: 'call_' + requests,
+          name: toolName,
+          arguments: JSON.stringify(toolInput),
+          status: 'completed',
+        };
+        const response = {
+          id: 'resp_' + requests,
+          object: 'response',
+          created_at: 1,
+          model: 'gpt-6.2-sol',
+          status: 'completed',
+          output: [item],
+          usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        };
+        const event = (data: Record<string, unknown>) =>
+          `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
         return new Response(
-          event([
-            {
-              index: 0,
-              delta: {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'call-' + requests,
-                    type: 'function',
-                    function: {
-                      name: toolName,
-                      arguments: JSON.stringify(toolInput),
-                    },
-                  },
-                ],
-              },
-              finish_reason: null,
-            },
-          ]) +
-            event([{ index: 0, delta: {}, finish_reason: 'tool_calls' }]) +
-            'data: [DONE]\n\n',
+          event({
+            type: 'response.created',
+            sequence_number: 0,
+            response: { ...response, status: 'in_progress', output: [] },
+          }) +
+            event({
+              type: 'response.output_item.added',
+              sequence_number: 1,
+              output_index: 0,
+              item: { ...item, arguments: '', status: 'in_progress' },
+            }) +
+            event({
+              type: 'response.function_call_arguments.delta',
+              sequence_number: 2,
+              output_index: 0,
+              item_id: item.id,
+              delta: item.arguments,
+            }) +
+            event({
+              type: 'response.output_item.done',
+              sequence_number: 3,
+              output_index: 0,
+              item,
+            }) +
+            event({
+              type: 'response.completed',
+              sequence_number: 4,
+              response,
+            }),
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
         );
       },
