@@ -2,6 +2,14 @@
 
 最新的在最上面。每条四部分：决定（谁定的、原话）、数据、改动、之后。站长原话照抄；没找到原话的写「原话待补」，不编。「之后」一栏到期回来补，它最重要。
 
+## D7 · 2026-12-11 · 上线内页 /ai-workflow-diagram-generator
+
+- 决定：运营这边（D1 授权，过第 9 步检查直接上线）。
+- 数据：GSC 90 天 ai workflow diagram / workflow ai generator / ai workflow generator 等约 2,000 次展示，全落在首页，位置 5–7，点击率约 1%；美国月搜 40–90 每个；Trends 3–5 月高峰后低位平稳。首页结果：主词没人专门做（open），workflow ai generator 有一个小站 #3。
+- 改动：PR #45（合并 e8800f9），部署 flowchartai-ohsryxbfl → flowchartai.org。进 sitemap、llms.txt、页脚；flowchart-symbols-guide 正文加一条内链（只加链接，标题描述 H1 没动）。检查：生产构建通过；线上 200、标题和 canonical 对、FAQ 结构化数据；1366 和 375 看过，无横向滚动；IndexNow 200。没测：登录后真生成一次。
+- 风险：首页现在排这些词 5–7，新页可能和首页抢。D+14 看两页各自的位置，新页没起来、首页掉了就撤回新页。
+- 之后：2026-12-14 收录；2026-12-25 GSC 两页位置和点击；2027-01-08 注册。
+
 ## D6 · 2026-12-10 · 上线内页 /code-to-flowchart
 
 - 决定：运营这边（D1 授权：内页做完、过第 9 步检查直接上线）。站长同日在对话里回「Yes, merge and deploy」。
